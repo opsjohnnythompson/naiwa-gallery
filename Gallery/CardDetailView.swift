@@ -10,6 +10,7 @@ struct CardDetailView: View {
     @State private var player = AVPlayer()
     @State private var missingVideo = false
     @State private var loaded = false
+    @State private var muted = false
 
     var body: some View {
         ZStack {
@@ -30,7 +31,15 @@ struct CardDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Color.clear.frame(width: 40, height: 40)
+                    Button {
+                        muted.toggle()
+                        player.isMuted = muted
+                    } label: {
+                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                    }
+                    .foregroundStyle(muted ? .secondary : .primary)
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
@@ -102,6 +111,8 @@ struct CardDetailView: View {
             return
         }
         missingVideo = false
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.isMuted = muted
         player.pause()
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.play()
