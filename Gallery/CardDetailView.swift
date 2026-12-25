@@ -8,6 +8,8 @@ struct CardDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var reversed = false
     @State private var player = AVPlayer()
+    @State private var missingVideo = false
+    @State private var loaded = false
 
     var body: some View {
         ZStack {
@@ -35,9 +37,30 @@ struct CardDetailView: View {
 
                 Spacer(minLength: 0)
 
-                VideoLayer(player: player)
-                    .aspectRatio(9.0 / 16.0, contentMode: .fit)
-                    .padding(.horizontal, 8)
+                ZStack {
+                    VideoLayer(player: player)
+                        .opacity(missingVideo ? 0 : 1)
+                    if missingVideo {
+                        VStack(spacing: 10) {
+                            Image(systemName: "film.slash")
+                                .font(.system(size: 30))
+                            Text(loaded
+                                 ? "这个包里没带视频素材"
+                                 : "加载中…")
+                                .font(.system(size: 15, weight: .medium))
+                            if loaded {
+                                Text("（云端编译出的包不含 mp4，用 tools/pack-ipa.ps1 注入后重装即可）")
+                                    .font(.system(size: 11))
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 24)
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                .padding(.horizontal, 8)
 
                 Spacer(minLength: 0)
 
@@ -71,7 +94,14 @@ struct CardDetailView: View {
 
     private func load() {
         let id = reversed ? card.reverseId : card.id
-        guard let url = Library.videoURL(id) else { return }
+        loaded = true
+        guard let url = Library.videoURL(id) else {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            missingVideo = true
+            return
+        }
+        missingVideo = false
         player.pause()
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.play()
