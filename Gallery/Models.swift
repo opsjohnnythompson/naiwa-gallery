@@ -1,6 +1,7 @@
 import Foundation
 
-/// 一个视频条目：正序 = `<base>.mp4`，倒序 = `<base>-reverse.mp4`struct Reel: Identifiable, Hashable {
+/// 一个视频条目：正序 = `<base>.mp4`，倒序 = `<base>-reverse.mp4`
+struct Reel: Identifiable, Hashable {
     let id: String          // 唯一键（缩略图名 = thumb-<id>.png）
     let name: String        // 显示名（缩略图自带文字，界面不再重复放）
     let base: String        // 视频基名
