@@ -1,175 +1,243 @@
+import AVFoundation
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
-    var body: some View {
-        TabView {
-            CardGridPage()
-                .tabItem { Label("卡片", systemImage: "square.grid.3x3.fill") }
-            SkinPage()
-                .tabItem { Label("皮肤", systemImage: "circle.dashed") }
-            LogoPage()
-                .tabItem { Label("作品", systemImage: "app.badge") }
-            AboutPage()
-                .tabItem { Label("关于", systemImage: "info.circle") }
-        }
-    }
-}
-
-// MARK: - 卡片
-
-struct CardGridPage: View {
-    @State private var selected: Card?
-
-    private let cols = [GridItem(.adaptive(minimum: 96), spacing: 12)]
+    @StateObject private var reel = ReelPlayer()
+    @State private var panelOpen = false
+    @State private var sfx: AVAudioPlayer?
 
     var body: some View {
-        NavigationView {
-            ScrollView {
-                LazyVGrid(columns: cols, spacing: 14) {
-                    ForEach(Library.cards) { card in
-                        Button { selected = card } label: {
-                            CardCell(card: card)
-                        }
-                        .buttonStyle(.plain)
-                    }
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VideoSurface(player: reel.player)
+                .ignoresSafeArea()
+
+            // 左半屏 = 正序，右半屏 = 倒序（面板打开时整层失效，避免误触）
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .frame(width: geo.size.width / 2)
+                        .onTapGesture { reel.setReversed(false) }
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { reel.setReversed(true) }
                 }
-                .padding(14)
             }
-            .navigationTitle("卡片 · 29")
-            .sheet(item: $selected) { card in
-                CardDetailView(card: card)
+            .allowsHitTesting(!panelOpen)
+            .ignoresSafeArea()
+
+            VStack {
+                HStack {
+                    Text(reel.isReversed ? "倒序" : "正序")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .opacity(reel.ready ? 1 : 0)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                Spacer()
+            }
+
+            VStack {
+                Spacer()
+                Button { openPanel() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "rectangle.on.rectangle")
+                        Text("卡包")
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 13)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                }
+                .padding(.bottom, 32)
+            }
+            .opacity(panelOpen ? 0 : 1)
+            .allowsHitTesting(!panelOpen)
+
+            if panelOpen {
+                CardPackPanel(onPick: pick, onClose: closePanel)
+                    .zIndex(2)
             }
         }
-        .navigationViewStyle(.stack)
+        .statusBarHidden(true)
+        .preferredColorScheme(.dark)
+        .onAppear {
+            if reel.current == nil, let first = Catalog.reels.first {
+                reel.select(first)
+            }
+        }
+    }
+
+    private func openPanel() {
+        reel.pauseForPanel()
+        withAnimation(.easeInOut(duration: 0.22)) { panelOpen = true }
+    }
+
+    private func closePanel() {
+        withAnimation(.easeInOut(duration: 0.2)) { panelOpen = false }
+        reel.resumeAfterPanel()
+    }
+
+    private func pick(_ item: Reel) {
+        playChangeSound()
+        withAnimation(.easeInOut(duration: 0.22)) { panelOpen = false }
+        reel.select(item)
+    }
+
+    private func playChangeSound() {
+        guard let url = Bundle.main.url(forResource: "change", withExtension: "mp3") else { return }
+        sfx = try? AVAudioPlayer(contentsOf: url)
+        sfx?.prepareToPlay()
+        sfx?.play()
     }
 }
 
-struct CardCell: View {
-    let card: Card
+// MARK: - 全屏视频层
 
-    var body: some View {
-        VStack(spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.white.opacity(0.06))
-                CarImage(name: card.id, contentMode: .fill, cornerRadius: 14)
-            }
-            .aspectRatio(1, contentMode: .fit)
+struct VideoSurface: UIViewRepresentable {
+    let player: AVPlayer
 
-            Text(card.name)
-                .font(.system(size: 12, weight: .medium))
-                .lineLimit(1)
-            if !card.confirmed {
-                Text("推断名")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-            }
+    func makeUIView(context: Context) -> PlayerContainerView {
+        let v = PlayerContainerView()
+        v.backgroundColor = .black
+        v.player = player
+        return v
+    }
+
+    func updateUIView(_ uiView: PlayerContainerView, context: Context) {
+        uiView.player = player
+    }
+}
+
+final class PlayerContainerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+    var player: AVPlayer? {
+        get { playerLayer.player }
+        set {
+            playerLayer.player = newValue
+            playerLayer.videoGravity = .resizeAspectFill   // 铺满整屏，不留白边
         }
     }
 }
 
-// MARK: - 皮肤
+// MARK: - 卡包面板
 
-struct SkinPage: View {
-    private let cols = [GridItem(.adaptive(minimum: 96), spacing: 12)]
+struct CardPackPanel: View {
+    let onPick: (Reel) -> Void
+    let onClose: () -> Void
+
+    @State private var shown = false
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
 
     var body: some View {
-        NavigationView {
-            ScrollView {
-                LazyVGrid(columns: cols, spacing: 14) {
-                    ForEach(Library.islandSkins) { item in
-                        VStack(spacing: 6) {
-                            ZStack {
-                                Circle().fill(Color.white.opacity(0.06))
-                                CarImage(name: item.id, contentMode: .fit)
-                                    .clipShape(Circle())
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { onClose() }
+
+                VStack(spacing: 0) {
+                    header
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 22) {
+                            ForEach(ReelGroup.allCases, id: \.self) { group in
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text(group.rawValue)
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(Color(white: 0.35))
+                                    LazyVGrid(columns: columns, spacing: 10) {
+                                        ForEach(Catalog.reels(in: group)) { item in
+                                            Button { onPick(item) } label: { cell(item) }
+                                                .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
                             }
-                            .aspectRatio(1, contentMode: .fit)
-                            Text(item.name)
-                                .font(.system(size: 12))
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .padding(.bottom, 30)
                     }
                 }
-                .padding(14)
+                .frame(width: geo.size.width, height: geo.size.height * 0.78, alignment: .top)
+                .background(Color(white: 0.98))
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .offset(y: shown ? 0 : geo.size.height * 0.9)
+                .gesture(
+                    DragGesture(minimumDistance: 12)
+                        .onEnded { v in if v.translation.height > 70 { onClose() } }
+                )
             }
-            .navigationTitle("灵动岛皮肤 · 10")
-        }
-        .navigationViewStyle(.stack)
-    }
-}
-
-// MARK: - 作品
-
-struct LogoPage: View {
-    private let cols = [GridItem(.adaptive(minimum: 96), spacing: 12)]
-
-    var body: some View {
-        NavigationView {
-            ScrollView {
-                LazyVGrid(columns: cols, spacing: 14) {
-                    ForEach(Library.logos) { item in
-                        VStack(spacing: 6) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(Color.white.opacity(0.06))
-                                CarImage(name: item.id, contentMode: .fit)
-                                    .padding(8)
-                            }
-                            .aspectRatio(1, contentMode: .fit)
-                            Text(item.name)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .padding(14)
+            .onAppear {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) { shown = true }
             }
-            .navigationTitle("作品家族 · 15")
         }
-        .navigationViewStyle(.stack)
-    }
-}
-
-// MARK: - 关于
-
-struct AboutPage: View {
-    var body: some View {
-        NavigationView {
-            List {
-                Section("这是什么") {
-                    Text("奶蛙（naiwa）包内素材的本地图鉴。所有图片与视频都取自这台设备上的包体副本，只在本机浏览，不联网、不涉及任何购买或解锁。")
-                        .font(.footnote)
-                }
-                Section("数据来源") {
-                    statRow("卡片", "29 张 · 512×512")
-                    statRow("灵动岛皮肤", "10 张 · 300×300")
-                    statRow("作品 logo", "15 张")
-                    statRow("视频", "51 个 · HEVC / 无音轨")
-                }
-                Section("怎么解码的") {
-                    Text("图片在 Assets.car 里以 dmp2 记录 + bvx2（LZFSE）流存储。App 读取索引后，调用 iOS 的 compression_decode_buffer(COMPRESSION_LZFSE) 解出裸 BGRA，再交给 CGImage 渲染。")
-                        .font(.footnote)
-                }
-                Section("准确性说明") {
-                    Text("29 个中文卡名里有 7 个由包内 StoreKit 配置的 referenceName 实证（嘘、万有引力、相视一笑、负蛙、蛙不易、降临、呼叫奶家人），其余 22 个是语义推断，界面里标了「推断名」。")
-                        .font(.footnote)
-                }
-                Section("版权") {
-                    Text("素材版权归原作者。本 App 仅供本机个人研究、欣赏，请勿分发、上架或商用。")
-                        .font(.footnote)
-                }
-            }
-            .navigationTitle("关于")
-        }
-        .navigationViewStyle(.stack)
     }
 
-    private func statRow(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k)
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text("🐣")
+                .font(.system(size: 19))
+                .frame(width: 40, height: 40)
+                .background(Color.black.opacity(0.05), in: Circle())
+            Text("奶蛙图鉴")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.black)
+            Text("· \(Catalog.reels.count) 段")
+                .font(.system(size: 13))
+                .foregroundStyle(Color(white: 0.45))
             Spacer()
-            Text(v).foregroundColor(.secondary)
+            Button { onClose() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(white: 0.4))
+                    .frame(width: 34, height: 34)
+                    .background(Color.black.opacity(0.05), in: Circle())
+            }
         }
-        .font(.subheadline)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+    }
+
+    private func cell(_ item: Reel) -> some View {
+        Color.clear
+            .aspectRatio(4.0 / 5.0, contentMode: .fit)
+            .overlay(
+                Group {
+                    if let ui = thumb(item) {
+                        Image(uiImage: ui).resizable().scaledToFill()
+                    } else {
+                        Color.gray.opacity(0.25)
+                    }
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.07), lineWidth: 0.5)
+            )
+    }
+
+    private func thumb(_ item: Reel) -> UIImage? {
+        guard let path = Bundle.main.path(forResource: item.thumbName, ofType: "png") else { return nil }
+        return UIImage(contentsOfFile: path)
     }
 }
