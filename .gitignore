@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+*.xcuserstate
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# 不提交生成物
+*.ipa
+Payload/
+
+# 视频不进仓库：51 个 mp4 共 130 MB，装包时由 tools/pack-ipa.ps1 注入
+# 云端编译出的 ipa 不含视频，本地解包后塞进 Payload/*.app 根目录再重打包
+Gallery/Resources/*.mp4

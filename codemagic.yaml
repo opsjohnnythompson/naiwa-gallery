@@ -1,0 +1,59 @@
+# Codemagic CI 配置 —— 不依赖 GitHub 的 Mac 云编译
+# 用法：Codemagic 里添加应用时选 "Other Git repositories"，填 GitCode 的仓库地址
+workflows:
+  ios-unsigned:
+    name: NaiwaGallery unsigned ipa
+    max_build_duration: 45
+    environment:
+      xcode: latest
+      vars:
+        LANG: en_US.UTF-8
+    scripts:
+      - name: Show toolchain
+        script: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Install XcodeGen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+          ls -la
+
+      - name: Build (unsigned)
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -project NaiwaGallery.xcodeproj \
+            -scheme NaiwaGallery \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package into IPA
+        script: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "app = $APP"
+          if [ -z "$APP" ]; then echo "没有产出 .app"; exit 1; fi
+          du -sh "$APP"
+          rm -rf Payload && mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qr NaiwaGallery-unsigned.ipa Payload
+          ls -lh NaiwaGallery-unsigned.ipa
+
+    artifacts:
+      - NaiwaGallery-unsigned.ipa
+      - build/Build/Products/Release-iphoneos/*.app
+      - build/Build/Products/Release-iphoneos/*.xcarchive
+      - /tmp/xcodebuild_logs/*.log
