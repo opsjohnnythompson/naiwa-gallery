@@ -61,7 +61,22 @@ git push -u origin main
 
 工作流做三件事：`brew install xcodegen` → `xcodegen generate` → `xcodebuild`（关掉签名）→ 把 `.app` 塞进 `Payload/` 再 zip。
 
-### 3. 本机签名安装（Windows）
+### 3. 注入视频并重打包（必须做，且在签名之前）
+
+仓库里**不含 51 个 mp4**（省掉 130 MB，仓库只剩 16 MB），所以云端编译出来的 ipa 打开卡片会没有视频。拿到 unsigned ipa 后跑一次：
+
+```powershell
+cd C:\Users\makai\Desktop\naiwa-gallery
+.\tools\pack-ipa.ps1 -IpaPath "C:\Users\makai\Desktop\NaiwaGallery-unsigned.ipa"
+```
+
+脚本做五步：解包 → 删掉旧 `_CodeSignature`（若有）→ 往 `Payload/NaiwaGallery.app/` 根目录拷 51 个 mp4 → 校验 → 重新 zip 成 `NaiwaGallery-full.ipa`（147 MB）。
+
+实测跑通一次：注入 51 个 mp4，产出 147.3 MB，zip 内 55 个条目、`Payload` 外无杂项。
+
+> ⚠️ 顺序不能反：**先注入、后签名**。签过名的包再改内容会立刻失效，Sideloadly 会报签名错误。
+
+### 4. 本机签名安装（Windows）
 
 用 **Sideloadly**（免费，支持 Windows）：
 
@@ -74,7 +89,7 @@ git push -u origin main
 
 装完首次打开：设置 → 通用 → VPN与设备管理 → 信任你的开发者证书。
 
-### 4. 想改内容怎么办
+### 5. 想改内容怎么办
 
 - 加/减卡片：改 `Gallery/Models.swift` 里的 `Library.cards`
 - 换视频：直接替换 `Gallery/Resources/` 里的 mp4（文件名要和 `id` 对上）
